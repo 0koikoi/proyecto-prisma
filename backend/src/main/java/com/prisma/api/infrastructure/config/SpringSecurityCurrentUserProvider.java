@@ -2,17 +2,17 @@ package com.prisma.api.infrastructure.config;
 
 import com.prisma.api.application.port.CurrentUserProvider;
 import com.prisma.api.domain.entities.User;
-import com.prisma.api.domain.enums.UserRole;
-import com.prisma.api.infrastructure.persistence.UserRepository;
+import com.prisma.api.domain.repositories.UserRepository;
+import org.springframework.http.HttpStatus;
 import org.springframework.context.annotation.Primary;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Proveedor de usuario autenticado conectado al SecurityContext de Spring Security.
- * Si la petición tiene token JWT válido, extrae la entidad User de la sesión.
- * Si no hay sesión (ej. desarrollo/scripts), recurre al usuario 'admin' de Neon.
  */
 @Component
 @Primary
@@ -27,17 +27,13 @@ public class SpringSecurityCurrentUserProvider implements CurrentUserProvider {
     @Override
     public User getCurrentUser() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.getPrincipal() instanceof User user) {
-            return user;
+        if (!(auth instanceof JwtAuthenticationToken jwtAuthentication)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Se requiere una sesión autenticada.");
         }
 
-        // Fallback a 'admin' para no romper ejecuciones locales/background
-        return userRepository.findByUsername("admin")
-                .orElseGet(() -> {
-                    User fallback = new User("admin", "no-hash", "Administrador General", UserRole.ADMIN);
-                    fallback.setId(1L);
-                    return fallback;
-                });
+        return userRepository.findByUsernameIgnoreCase(jwtAuthentication.getName())
+                .filter(User::isActive)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Sesión no válida."));
     }
 
     @Override
